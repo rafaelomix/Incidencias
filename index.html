@@ -66,6 +66,7 @@
   .fotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:6px;margin-top:8px}
   .fotos .f{position:relative;aspect-ratio:1;background:#e3e7ec;border-radius:8px;overflow:hidden;display:flex;align-items:center;justify-content:center;color:var(--gris);font-size:12px}
   .fotos img{width:100%;height:100%;object-fit:cover;cursor:pointer}
+  .fotos .ph{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
   .fotos .x{position:absolute;top:3px;right:3px;background:rgba(0,0,0,.6);color:#fff;border:0;border-radius:50%;width:24px;height:24px}
   .com{border-top:1px solid var(--linea);padding:8px 0}
   .com .q{font-size:12px;color:var(--gris)}
@@ -116,8 +117,8 @@ window.addEventListener('beforeunload', function(e){ if(S.enviando > 0){ e.preve
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
 function nl(s){ return esc(s).replace(/\n/g,'<br>'); }
-// "I00012" -> "Incidencia 12"
-function nomInc(id){ var n = parseInt(String(id).replace(/\D/g,''), 10); return 'Incidencia ' + (isNaN(n) ? id : n); }
+// Cada piso numera sus incidencias: Incidencia 1, 2, 3...
+function nomInc(i){ return 'Incidencia ' + (i && i.num ? i.num : ''); }
 function esAdmin(){ return S.usuario && S.usuario.rol === 'ADMIN'; }
 
 // Llama a una función del script de Google. Se envía como texto plano para que el
@@ -384,7 +385,7 @@ function pintarPromo(p){
              : '<button class="btn sec peq" onclick="archivarPromo(true)">&#128230; Archivar promoción</button>')+'</div>';
     }
     h += '</div>';
-    h += '<h3 style="margin:16px 4px 8px">Pisos ('+p.pisos.length+')</h3><div id="filtroPisos"></div><div id="listaPisos"></div>';
+    h += '<h3 style="margin:16px 4px 8px">Pisos ('+p.pisos.filter(function(x){ return !x.oculto; }).length+')</h3><div id="filtroPisos"></div><div id="listaPisos"></div>';
     $('app').innerHTML = h;
     pintarPisos();
 }
@@ -414,12 +415,16 @@ function botonesFiltroPisos(lista, fnCuentas, alPulsar){
 function filtrarPisos(f){ S.filtroPisos = f; pintarPisos(); }
 function pintarPisos(){
   var p = S.promo;
-  $('filtroPisos').innerHTML = botonesFiltroPisos(p.pisos, function(x){ return x.cuentas; }, 'filtrarPisos');
+  var visibles = p.pisos.filter(function(x){ return !x.oculto; });
+  var nOcultos = p.pisos.length - visibles.length;
+  $('filtroPisos').innerHTML = botonesFiltroPisos(visibles, function(x){ return x.cuentas; }, 'filtrarPisos') +
+    (nOcultos ? '<div class="filtros"><button onclick="S.verPisosBorrados=!S.verPisosBorrados;pintarPisos()">'+
+                (S.verPisosBorrados ? 'Ocultar pisos borrados' : '&#128465;&#65039; Ver pisos borrados ('+nOcultos+')')+'</button></div>' : '');
   var h = '';
   p.pisos.forEach(function(x,k){
-    if(!pasaFiltroPiso(x.cuentas, S.filtroPisos)) return;
-    h += '<div class="card item" onclick="abrirPiso('+k+')"><span class="punto p-'+colorPiso(x.cuentas)+'"></span>'+
-         '<div class="grow"><div class="tit">'+esc(x.nombre)+'</div><div style="margin-top:4px">'+chips(x.cuentas)+'</div></div><div>&#8250;</div></div>';
+    if(x.oculto ? !S.verPisosBorrados : !pasaFiltroPiso(x.cuentas, S.filtroPisos)) return;
+    h += '<div class="card item" '+(x.oculto?'style="opacity:.55;background:#eceff3" ':'')+'onclick="abrirPiso('+k+')"><span class="punto p-'+colorPiso(x.cuentas)+'"></span>'+
+         '<div class="grow"><div class="tit">'+(x.oculto?'&#128465;&#65039; ':'')+esc(x.nombre)+'</div><div style="margin-top:4px">'+chips(x.cuentas)+'</div></div><div>&#8250;</div></div>';
   });
   $('listaPisos').innerHTML = h || '<div class="vacio">'+(p.pisos.length?'Ningún piso en este filtro.':'No hay planos (PDF) en esta carpeta.')+'</div>';
 }
@@ -464,9 +469,22 @@ function vistaPiso(){
   var h = '<div class="sub" style="margin:0 4px 8px">'+esc(S.promo.nombre)+'</div>'+
           '<div class="fila" style="margin-bottom:12px">'+(p.id?'<button class="btn sec" onclick="verPdf(\''+p.id+'\')">Ver plano (PDF)</button>':'')+
           '<button class="btn" onclick="nuevaIncidencia()">+ Nueva incidencia</button></div>'+
+          (esAdmin() ? '<div style="margin:-4px 0 12px">'+(p.oculto
+              ? '<span class="sub">&#128465;&#65039; Piso borrado (solo lo ves tú). </span><button class="btn sec peq" onclick="borrarPiso(false)">Recuperar piso</button>'
+              : '<button class="btn sec peq" style="color:var(--activa)" onclick="borrarPiso(true)">&#128465;&#65039; Borrar piso</button>')+'</div>' : '')+
           '<div id="listaInc"></div>';
   $('app').innerHTML = h;
   cargarIncidencias('inc:'+S.promo.nombre+'|'+p.nombre, 'getIncidencias', [S.ses, S.promo.nombre, p.nombre], false);
+}
+
+// Borra (oculta) o recupera el piso. El PDF sigue en Drive: si se borrara, el Excel lo volvería a subir.
+function borrarPiso(borrar){
+  var p = S.piso;
+  if(borrar && !confirm('¿Borrar el piso "'+p.nombre+'"?\n\nDejará de verse en la app junto con sus incidencias. El plano no se borra de Drive y el piso se puede recuperar.')) return;
+  cargando(true, borrar ? 'Borrando piso...' : 'Recuperando...');
+  run('ocultarPiso', S.ses, S.promo.nombre, p.nombre, p.id || '', borrar).then(function(){
+    cargando(false); olvidar(); toast(borrar ? 'Piso borrado' : 'Piso recuperado'); volver();
+  }).catch(fallo);
 }
 
 function abrirIncPromo(){
@@ -516,8 +534,8 @@ function pintarIncidencias(){
     if(S.modoInc === 'pisos'){ $('listaInc').innerHTML = f + pend + pisosConIncidencias(v); return; }
   }
   $('listaInc').innerHTML = f + pend + (v.length ? v.map(function(i){
-    return '<div class="card item b-'+i.estado+'" onclick="abrirIncidencia(\''+i.id+'\')"><div class="grow">'+
-      '<div class="sub" style="font-weight:700;color:var(--azul)">'+esc(nomInc(i.id))+'</div>'+
+    return '<div class="card item b-'+i.estado+'" onclick="abrirIncidencia(\''+i.id+'\','+(i.num||0)+')"><div class="grow">'+
+      '<div class="sub" style="font-weight:700;color:var(--azul)">'+esc(nomInc(i))+(S.incConPiso?' · '+esc(i.piso):'')+'</div>'+
       '<div class="tit">'+esc(i.descripcion || '(sin texto)')+'</div>'+
       '<div class="sub">'+(S.incConPromo?esc(i.promocion)+' · ':'')+(S.incConPiso?esc(i.piso)+' · ':'')+esc(i.usuario)+' · '+esc(i.fecha)+'</div>'+
       '<div class="sub">'+(i.fotos.length?'&#128247; '+i.fotos.length+'  ':'')+(i.comentarios?'&#128172; '+i.comentarios:'')+'</div></div>'+
@@ -654,7 +672,7 @@ function enviarIncidencia(){
     S.cache[clave] = [inc].concat(S.cache[clave] || []);
     S.cache['ver:'+inc.id] = inc; inc.listaComentarios = [];
     delete S.cache['inc:'+p.promocion]; delete S.cache['inc:todas']; delete S.cache['promos'];
-    toast(nomInc(inc.id)+' guardada');
+    toast(nomInc(inc)+' guardada');
     if(S.vista === clave){ S.listaInc = S.cache[clave]; pintarIncidencias(); }
     else if(S.vista.indexOf('inc:') === 0) recargar();
   }).catch(function(m){
@@ -667,9 +685,9 @@ function enviarIncidencia(){
 }
 
 // ======================= DETALLE DE INCIDENCIA =======================
-function abrirIncidencia(id){
+function abrirIncidencia(id, num){
   S.fotosCom = [];
-  ir('inc', nomInc(id), function(){ vistaIncidencia(id); });
+  ir('inc', 'Incidencia '+(num||''), function(){ vistaIncidencia(id); });
 }
 
 function vistaIncidencia(id){
@@ -678,10 +696,12 @@ function vistaIncidencia(id){
 
 function pintarIncidencia(i){
   S.inc = i;
+  $('titulo').textContent = nomInc(i);
+  if(S.pila.length) S.pila[S.pila.length-1].titulo = nomInc(i);
   var txt = $('cTxt') ? $('cTxt').value : '';
   var h = '<div class="card b-'+i.estado+'">'+
     '<div style="display:flex;align-items:center;gap:8px"><span class="estado ch-'+i.estado+'">'+NOM_EST[i.estado]+'</span>'+
-    '<span class="tit">'+esc(nomInc(i.id))+'</span></div>'+
+    '<span class="tit">'+esc(nomInc(i))+'</span></div>'+
     '<div class="tit" style="margin-top:8px">'+esc(i.promocion)+' · '+esc(i.piso)+'</div>'+
     (i.pisoId?'<div style="margin-top:8px"><button class="btn sec peq" onclick="verPdf(\''+i.pisoId+'\')">Ver plano del piso</button></div>':'');
   if(esAdmin()){
@@ -690,14 +710,19 @@ function pintarIncidencia(i){
     h += '</div>';
   }
   if(i.cambio) h += '<div class="sub" style="margin-top:6px">Último cambio '+esc(i.cambio)+' por '+esc(i.cambiadoPor)+'</div>';
+  if(esAdmin()){
+    h += '<div class="fila" style="margin-top:10px;border-top:1px solid var(--linea);padding-top:10px">'+
+         '<button class="btn sec peq" onclick="editarTexto()">&#9999;&#65039; Editar texto</button>'+
+         '<button class="btn sec peq" style="color:var(--activa)" onclick="borrarIncidencia()">&#128465;&#65039; Borrar incidencia</button></div>';
+  }
   h += '</div>';
 
   // Historial: la incidencia y sus comentarios, cada uno con sus fotos
   h += '<div class="card"><div class="tit">Historial</div>';
   h += '<div class="com"><div class="q">'+esc(i.usuario)+' ('+esc(i.rol)+') · '+esc(i.fecha)+' · abrió la incidencia</div>'+
-       '<div>'+nl(i.descripcion)+'</div>'+fotosRemotas(i.fotos)+'</div>';
+       '<div id="descInc">'+nl(i.descripcion)+'</div>'+fotosRemotas(i.fotos, puedeBorrar(i.usuario))+'</div>';
   h += i.listaComentarios.map(function(c){
-    return '<div class="com"><div class="q">'+esc(c.usuario)+' · '+esc(c.fecha)+'</div><div>'+nl(c.texto)+'</div>'+fotosRemotas(c.fotos)+'</div>';
+    return '<div class="com"><div class="q">'+esc(c.usuario)+' · '+esc(c.fecha)+'</div><div>'+nl(c.texto)+'</div>'+fotosRemotas(c.fotos, puedeBorrar(c.usuario))+'</div>';
   }).join('');
   h += (S.comPend[i.id] || []).map(function(c){
     return '<div class="com" style="opacity:.7"><div class="q">'+esc(S.usuario.nombre)+' · &#9203; guardando...</div><div>'+nl(c.texto)+'</div>'+
@@ -713,13 +738,51 @@ function pintarIncidencia(i){
   cargarFotosRemotas();
 }
 
+// Puede borrar una foto quien la subió y el administrador
+function puedeBorrar(autor){ return esAdmin() || (S.usuario && autor === S.usuario.nombre); }
+
 // Cada foto se guarda como "idGrande:idMiniatura" (las antiguas solo tienen un id)
-function fotosRemotas(ids){
+function fotosRemotas(ids, borrable){
   if(!ids || !ids.length) return '';
   return '<div class="fotos">'+ids.map(function(f){
     var p = String(f).split(':');
-    return '<div class="f" data-grande="'+esc(p[0])+'" data-mini="'+esc(p[1]||p[0])+'">&middot;&middot;&middot;</div>';
+    return '<div class="f" data-grande="'+esc(p[0])+'" data-mini="'+esc(p[1]||p[0])+'"><span class="ph">&middot;&middot;&middot;</span>'+
+           (borrable ? '<button class="x" title="Borrar foto" onclick="event.stopPropagation();borrarFoto(\''+esc(f)+'\')">&#128465;</button>' : '')+'</div>';
   }).join('')+'</div>';
+}
+
+function borrarFoto(ref){
+  if(!confirm('¿Borrar esta foto? No se puede deshacer.')) return;
+  cargando(true, 'Borrando foto...');
+  run('borrarFoto', S.ses, S.inc.id, ref).then(function(i){
+    cargando(false); olvidar(); S.cache['ver:'+i.id] = i;
+    toast('Foto borrada'); pintarIncidencia(i);
+  }).catch(fallo);
+}
+
+// ---- administrador: editar el texto y borrar la incidencia
+function editarTexto(){
+  var d = $('descInc');
+  d.innerHTML = '<textarea id="eTxt"></textarea><div class="fila" style="margin-top:6px">'+
+    '<button class="btn sec peq" onclick="pintarIncidencia(S.inc)">Cancelar</button>'+
+    '<button class="btn peq" onclick="guardarTexto()">Guardar texto</button></div>';
+  $('eTxt').value = S.inc.descripcion;
+  $('eTxt').focus();
+}
+function guardarTexto(){
+  var t = $('eTxt').value.trim();
+  cargando(true, 'Guardando...');
+  run('editarIncidencia', S.ses, S.inc.id, t).then(function(i){
+    cargando(false); olvidar(); S.cache['ver:'+i.id] = i;
+    toast('Texto guardado'); pintarIncidencia(i);
+  }).catch(fallo);
+}
+function borrarIncidencia(){
+  if(!confirm('¿Borrar la '+nomInc(S.inc)+' de '+S.inc.piso+'?\n\nDesaparecerá de la app (en la hoja queda marcada como borrada).')) return;
+  cargando(true, 'Borrando...');
+  run('borrarIncidencia', S.ses, S.inc.id).then(function(){
+    cargando(false); olvidar(); toast('Incidencia borrada'); volver();
+  }).catch(fallo);
 }
 
 function cargarFotosRemotas(){
@@ -728,9 +791,10 @@ function cargarFotosRemotas(){
   function poner(cel){
     var d = S.cacheFotos[cel.getAttribute('data-mini')];
     if(d === undefined || d === null) return false;
-    if(!d){ cel.textContent = '(sin foto)'; return true; }
-    cel.innerHTML = '<img src="'+d+'">';
-    cel.firstChild.onclick = function(){ verFotoGrande(cel.getAttribute('data-grande'), d); };
+    if(!d){ cel.querySelector('.ph').textContent = '(sin foto)'; return true; }
+    var ph = cel.querySelector('.ph');
+    ph.innerHTML = '<img src="'+d+'">';
+    ph.firstChild.onclick = function(){ verFotoGrande(cel.getAttribute('data-grande'), d); };
     return true;
   }
   celdas.forEach(function(cel){ if(!poner(cel)) pedir.push(cel.getAttribute('data-mini')); });
