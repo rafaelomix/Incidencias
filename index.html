@@ -116,6 +116,8 @@ window.addEventListener('beforeunload', function(e){ if(S.enviando > 0){ e.preve
 function $(id){ return document.getElementById(id); }
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
 function nl(s){ return esc(s).replace(/\n/g,'<br>'); }
+// "I00012" -> "Incidencia 12"
+function nomInc(id){ var n = parseInt(String(id).replace(/\D/g,''), 10); return 'Incidencia ' + (isNaN(n) ? id : n); }
 function esAdmin(){ return S.usuario && S.usuario.rol === 'ADMIN'; }
 
 // Llama a una función del script de Google. Se envía como texto plano para que el
@@ -198,11 +200,39 @@ function leerCache(nombre){
 function refrescarTodo(){ olvidar(); S.forzar = true; recargar(); }
 
 // ======================= NAVEGACIÓN =======================
+// Cada pantalla y cada ventana de fotos se anota en el historial del navegador, así el botón
+// "atrás" del móvil vuelve a la pantalla anterior (o cierra la foto) en vez de salir de la app.
 function ir(vista, titulo, render){
   S.pila.push({vista:vista, titulo:titulo, render:render});
+  if(S.pila.length > 1) history.pushState({p:S.pila.length}, '');
+  else history.replaceState({p:1}, '');
   pintar();
 }
-function atras(){ if(S.pila.length>1){ S.pila.pop(); pintar(); } }
+function atras(){ if(S.modal || S.pila.length>1) history.back(); }
+function volver(){ atras(); }        // vuelve a la pantalla anterior desde el código
+
+window.addEventListener('popstate', function(){
+  if(S.modal){                       // primero se cierra la ventana de foto / editor
+    var md = S.modal; S.modal = null;
+    if(md.el.parentNode) md.el.parentNode.removeChild(md.el);
+    if(md.alCerrar) md.alCerrar();
+    if(md.despues) md.despues();
+    return;
+  }
+  if(S.pila.length > 1){ S.pila.pop(); pintar(); }
+});
+
+// Ventanas a pantalla completa (fotos y editor)
+function abrirModal(el, alCerrar){
+  document.body.appendChild(el);
+  S.modal = { el:el, alCerrar:alCerrar, despues:null };
+  history.pushState({modal:1}, '');
+}
+function cerrarModal(despues){
+  if(!S.modal) return;
+  S.modal.despues = despues || null;
+  history.back();
+}
 function pintar(){
   var v = S.pila[S.pila.length-1];
   $('titulo').textContent = v.titulo;
@@ -402,7 +432,7 @@ function archivarPromo(archivar){
   run('archivarPromocion', S.ses, nombre, archivar).then(function(){
     cargando(false); olvidar();
     toast(archivar ? 'Promoción archivada' : 'Promoción recuperada');
-    if(archivar){ S.pila.pop(); pintar(); } else recargar();
+    if(archivar) volver(); else recargar();
   }).catch(fallo);
 }
 
@@ -487,6 +517,7 @@ function pintarIncidencias(){
   }
   $('listaInc').innerHTML = f + pend + (v.length ? v.map(function(i){
     return '<div class="card item b-'+i.estado+'" onclick="abrirIncidencia(\''+i.id+'\')"><div class="grow">'+
+      '<div class="sub" style="font-weight:700;color:var(--azul)">'+esc(nomInc(i.id))+'</div>'+
       '<div class="tit">'+esc(i.descripcion || '(sin texto)')+'</div>'+
       '<div class="sub">'+(S.incConPromo?esc(i.promocion)+' · ':'')+(S.incConPiso?esc(i.piso)+' · ':'')+esc(i.usuario)+' · '+esc(i.fecha)+'</div>'+
       '<div class="sub">'+(i.fotos.length?'&#128247; '+i.fotos.length+'  ':'')+(i.comentarios?'&#128172; '+i.comentarios:'')+'</div></div>'+
@@ -612,7 +643,7 @@ function enviarIncidencia(){
   S.pendientes.unshift(p);
   S.enviando++;
   S.fotosNuevas = [];
-  S.pila.pop(); pintar();
+  volver();
   toast('Guardando incidencia...');
   subirFotos(fotos, p.promocion).then(function(ids){
     return run('crearIncidencia', S.ses, { promocion:p.promocion, piso:p.piso, pisoId:p.pisoId, descripcion:desc, fotos:ids });
@@ -623,7 +654,7 @@ function enviarIncidencia(){
     S.cache[clave] = [inc].concat(S.cache[clave] || []);
     S.cache['ver:'+inc.id] = inc; inc.listaComentarios = [];
     delete S.cache['inc:'+p.promocion]; delete S.cache['inc:todas']; delete S.cache['promos'];
-    toast('Incidencia '+inc.id+' guardada');
+    toast(nomInc(inc.id)+' guardada');
     if(S.vista === clave){ S.listaInc = S.cache[clave]; pintarIncidencias(); }
     else if(S.vista.indexOf('inc:') === 0) recargar();
   }).catch(function(m){
@@ -638,7 +669,7 @@ function enviarIncidencia(){
 // ======================= DETALLE DE INCIDENCIA =======================
 function abrirIncidencia(id){
   S.fotosCom = [];
-  ir('inc', 'Incidencia '+id, function(){ vistaIncidencia(id); });
+  ir('inc', nomInc(id), function(){ vistaIncidencia(id); });
 }
 
 function vistaIncidencia(id){
@@ -650,7 +681,7 @@ function pintarIncidencia(i){
   var txt = $('cTxt') ? $('cTxt').value : '';
   var h = '<div class="card b-'+i.estado+'">'+
     '<div style="display:flex;align-items:center;gap:8px"><span class="estado ch-'+i.estado+'">'+NOM_EST[i.estado]+'</span>'+
-    '<span class="sub">'+esc(i.id)+'</span></div>'+
+    '<span class="tit">'+esc(nomInc(i.id))+'</span></div>'+
     '<div class="tit" style="margin-top:8px">'+esc(i.promocion)+' · '+esc(i.piso)+'</div>'+
     (i.pisoId?'<div style="margin-top:8px"><button class="btn sec peq" onclick="verPdf(\''+i.pisoId+'\')">Ver plano del piso</button></div>':'');
   if(esAdmin()){
@@ -758,12 +789,88 @@ function cambiarEstado(e){
   run('cambiarEstado', S.ses, S.inc.id, e, t).then(function(i){ cargando(false); olvidar(); S.cache['ver:'+i.id]=i; toast('Estado: '+NOM_EST[e]); pintarIncidencia(i); }).catch(fallo);
 }
 
+// Foto a pantalla completa con zoom: dos dedos (pellizco), doble toque, rueda o botones + / -
 function verGrande(src){
   var m = document.createElement('div');
   m.className = 'modal';
-  m.innerHTML = '<div class="barra"><span class="sep"></span><button>Cerrar</button></div><div class="lienzo"><img class="grande" src="'+src+'"></div>';
-  m.querySelector('button').onclick = function(){ document.body.removeChild(m); };
-  document.body.appendChild(m);
+  m.innerHTML = '<div class="barra"><button data-z="mas">+</button><button data-z="menos">&minus;</button>'+
+    '<button data-z="aj">Ajustar</button><span class="sep"></span><button data-z="cerrar">Cerrar</button></div>'+
+    '<div class="lienzo" style="position:relative;overflow:hidden;touch-action:none;display:block;padding:0">'+
+    '<img draggable="false" style="position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;max-height:none;user-select:none;-webkit-user-select:none;touch-action:none"></div>';
+  var caja = m.querySelector('.lienzo'), img = m.querySelector('img');
+  var base = 1, z = 1, tx = 0, ty = 0, W = 0, H = 0, listo = false;
+  function ajustar(){
+    if(!W) return;
+    var cw = caja.clientWidth, ch = caja.clientHeight;
+    base = Math.min(cw / W, ch / H);
+    img.style.width = (W*base)+'px'; img.style.height = (H*base)+'px';
+    z = 1; tx = (cw - W*base)/2; ty = (ch - H*base)/2; aplicar();
+  }
+  function aplicar(){
+    var cw = caja.clientWidth, ch = caja.clientHeight, w = W*base*z, h = H*base*z;
+    tx = w <= cw ? (cw - w)/2 : Math.min(0, Math.max(cw - w, tx));
+    ty = h <= ch ? (ch - h)/2 : Math.min(0, Math.max(ch - h, ty));
+    img.style.transform = 'translate('+tx+'px,'+ty+'px) scale('+z+')';
+  }
+  function zoomEn(nz, px, py){
+    nz = Math.max(1, Math.min(8, nz));
+    var r = caja.getBoundingClientRect(), x = px - r.left, y = py - r.top;
+    tx = x - (x - tx) * nz / z; ty = y - (y - ty) * nz / z; z = nz; aplicar();
+  }
+  function centro(){ var r = caja.getBoundingClientRect(); return [r.left + r.width/2, r.top + r.height/2]; }
+  // la primera imagen fija el tamaño; si luego llega la foto grande se cambia sin perder el zoom
+  img.onload = function(){ if(!listo){ W = img.naturalWidth; H = img.naturalHeight; listo = true; ajustar(); } };
+  img.src = src;
+
+  var dedos = {}, gesto = null, arr = null, ultimoToque = 0, movido = false;
+  function n(){ return Object.keys(dedos).length; }
+  function dos(){
+    var l = Object.keys(dedos).map(function(k){ return dedos[k]; });
+    var dx = l[0].x - l[1].x, dy = l[0].y - l[1].y;
+    return { d: Math.sqrt(dx*dx + dy*dy) || 1, x:(l[0].x + l[1].x)/2, y:(l[0].y + l[1].y)/2 };
+  }
+  caja.addEventListener('pointerdown', function(ev){
+    ev.preventDefault();
+    if(ev.isPrimary){ dedos = {}; gesto = null; movido = false; }
+    try{ caja.setPointerCapture(ev.pointerId); }catch(e){}
+    dedos[ev.pointerId] = {x:ev.clientX, y:ev.clientY};
+    if(n() === 2){ var g = dos(); gesto = {d0:g.d, z0:z, x:g.x, y:g.y}; arr = null; }
+    else arr = {x:ev.clientX, y:ev.clientY, tx:tx, ty:ty};
+  });
+  caja.addEventListener('pointermove', function(ev){
+    if(!dedos[ev.pointerId]) return;
+    ev.preventDefault();
+    var p0 = dedos[ev.pointerId];
+    if(Math.abs(ev.clientX - p0.x) + Math.abs(ev.clientY - p0.y) > 3) movido = true;
+    dedos[ev.pointerId] = {x:ev.clientX, y:ev.clientY};
+    if(gesto && n() >= 2){
+      var g = dos();
+      tx += g.x - gesto.x; ty += g.y - gesto.y; gesto.x = g.x; gesto.y = g.y;
+      zoomEn(gesto.z0 * g.d / gesto.d0, g.x, g.y);
+    } else if(arr){
+      tx = arr.tx + ev.clientX - arr.x; ty = arr.ty + ev.clientY - arr.y; aplicar();
+    }
+  });
+  function soltar(ev){
+    var eraUno = n() === 1 && !gesto;
+    delete dedos[ev.pointerId];
+    if(n() < 2) gesto = null;
+    if(n() === 0) arr = null;
+    if(ev.type === 'pointerup' && eraUno && !movido){       // doble toque: ampliar / volver a ajustar
+      var ahora = Date.now();
+      if(ahora - ultimoToque < 320){ if(z > 1.05) ajustar(); else zoomEn(2.5, ev.clientX, ev.clientY); ultimoToque = 0; }
+      else ultimoToque = ahora;
+    }
+  }
+  caja.addEventListener('pointerup', soltar);
+  caja.addEventListener('pointercancel', soltar);
+  caja.addEventListener('wheel', function(ev){ ev.preventDefault(); zoomEn(z * (ev.deltaY < 0 ? 1.2 : 1/1.2), ev.clientX, ev.clientY); }, {passive:false});
+  m.querySelector('[data-z="mas"]').onclick = function(){ var c = centro(); zoomEn(z*1.5, c[0], c[1]); };
+  m.querySelector('[data-z="menos"]').onclick = function(){ var c = centro(); zoomEn(z/1.5, c[0], c[1]); };
+  m.querySelector('[data-z="aj"]').onclick = ajustar;
+  m.querySelector('[data-z="cerrar"]').onclick = function(){ cerrarModal(); };
+  window.addEventListener('resize', ajustar);
+  abrirModal(m, function(){ window.removeEventListener('resize', ajustar); });
   return m;
 }
 
@@ -808,7 +915,7 @@ function editorFoto(src, alTerminar, maxLado){
       '<button id="eDesh">Deshacer</button><button id="eBorrar">Borrar todo</button><span class="sep"></span>'+
       '<button id="eCanc">Cancelar</button><button id="eOk" style="background:#2e75b6">Usar</button></div>'+
       '<div class="lienzo" style="position:relative;overflow:hidden;touch-action:none;display:block;padding:0"><canvas></canvas></div>';
-    document.body.appendChild(m);
+    abrirModal(m, function(){ window.removeEventListener('resize', ajustar); });
     var caja = m.querySelector('.lienzo');
     var cv = m.querySelector('canvas'), cx = cv.getContext('2d');
     cv.width = W; cv.height = Hh;
@@ -966,12 +1073,10 @@ function editorFoto(src, alTerminar, maxLado){
     m.querySelector('#eAjustar').onclick = ajustar;
     m.querySelector('#eDesh').onclick = function(){ trazos.pop(); redibujar(); };
     m.querySelector('#eBorrar').onclick = function(){ if(confirm('¿Borrar todo lo dibujado?')){ trazos = []; redibujar(); } };
-    m.querySelector('#eCanc').onclick = function(){ window.removeEventListener('resize', ajustar); document.body.removeChild(m); };
+    m.querySelector('#eCanc').onclick = function(){ cerrarModal(); };
     m.querySelector('#eOk').onclick = function(){
       var d = cv.toDataURL('image/jpeg', maxLado ? CALIDAD_PLANO : CALIDAD_FOTO);
-      window.removeEventListener('resize', ajustar);
-      document.body.removeChild(m);
-      alTerminar(d);
+      cerrarModal(function(){ alTerminar(d); });
     };
     window.addEventListener('resize', ajustar);
     redibujar();
